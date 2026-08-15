@@ -115,12 +115,14 @@ def pde_residual(*coordinates: torch.Tensor,
     """
     Calculates the residual of the KPP-Fisher equation
     (du_dt-D*(laplacian)-R*u*(1-u)) for a model in input
-    in the points given by *coordinates and t.
+    in the points given by the coordinates and t.
 
     Parameters
     ----------
         *coordinates:torch.Tensor
             The spatial coordinates (0<dim<4).
+        model: nn.Module
+            The model which will be evaluated
         t:torch.Tensor
             The temporal coordinates.
         D:float=0.01
@@ -133,7 +135,7 @@ def pde_residual(*coordinates: torch.Tensor,
         residual:torch.Tensor
             The residual of the KPP-Fisher equation
             (du_dt-D*(laplacian)-R*u*(1-u)) in all the points
-            described by *coordinates and t.
+            described by the coordinates and t.
     """
 
     u = model(*coordinates, t=t)
@@ -889,7 +891,7 @@ def solve_with_fipy(dim: int, mode: str,
         history:list
             A list containing u(vec(x), t) for 20^(dim+1) data points.
 
-        Raises
+    Raises
     ------
         ValueError
             If any of the following conditions occur:
@@ -999,7 +1001,7 @@ def l2_loss_sphere(n_points: int, model: nn.Module,
         A string containing the l2 loss and the maximum
         difference between the models.
 
-        Raises
+    Raises
     ------
         ValueError
             If dim is not 1, 2 or 3.

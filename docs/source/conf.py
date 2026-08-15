@@ -3,13 +3,20 @@
 # For the full list of built-in configuration values, see the documentation:
 # https://www.sphinx-doc.org/en/master/usage/configuration.html
 
+import sys
+import os
+sys.path.insert(0, os.path.abspath(
+    os.path.join(os.path.dirname(__file__), '../..')))
+sys.path.insert(0, os.path.abspath(os.path.join(
+    os.path.dirname(__file__), '../../tests')))
+
 # -- Project information -----------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
 project = 'pr_PINN'
 copyright = '2026, Francesco-Colombo'
 author = 'Francesco-Colombo'
-release = '0.2.7'
+release = '0.2.8'
 
 master_doc = 'index'
 

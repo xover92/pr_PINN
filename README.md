@@ -14,7 +14,7 @@
   </div>
 </a>
 
-# pr_PINN v0.2.7
+# pr_PINN v0.2.8
 
 ## Project for the Pattern recognition and Software&Computing course (aa 2025-26)
 
