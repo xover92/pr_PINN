@@ -1,7 +1,7 @@
 Tests
 -----
 
-.. automodule:: test.test_pinn
+.. automodule:: test_pinn
    :members:
    :undoc-members:
    :private-members:
