@@ -11,8 +11,19 @@ courses of the Applied Physics curriculum.
 
 
 .. toctree::
-  :maxdepth: 2
-  :caption: Contents:
+   :maxdepth: 2
+   :caption: Installation
 
-  installation
-  API/modules
+   installation
+
+.. toctree::
+   :maxdepth: 2
+   :caption: API Reference
+
+   API/modules
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Tests Reference
+
+   Tests/modules

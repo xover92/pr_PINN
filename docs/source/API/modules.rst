@@ -1,9 +1,7 @@
-Python API
-==========
+pr_PINN
+=======
 
 .. toctree::
    :maxdepth: 4
 
    pr_PINN
-   test_pinn
-   
