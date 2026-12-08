@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.abspath(
 project = 'pr_PINN'
 copyright = '2026, Francesco-Colombo'
 author = 'Francesco-Colombo'
-release = '0.2.9'
+release = '0.2.10'
 
 master_doc = 'index'
 

@@ -609,11 +609,12 @@ def plot_2_or_3d(mode, dim, x_test, y_test,
 
     plt.tight_layout()
 
+    l2_loss_not_sphere = nn.functional.mse_loss(u_exact_tensor,
+                                                u_pred_tensor)
     l2_loss_text = (
         l2_loss_sphere(n_points, model, benchmarking_model, dim)
         if mode == 'sphere'
-        else f'L2 loss={nn.functional.mse_loss(u_exact_tensor,
-                                               u_pred_tensor)}')
+        else f'L2 loss={l2_loss_not_sphere}')
 
     return fig, l2_loss_text
 
