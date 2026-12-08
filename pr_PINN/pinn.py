@@ -38,7 +38,7 @@ class PINN(nn.Module):
     def __init__(self, n_neurons: int = 50, dim: int = 1):
         super(PINN, self).__init__()
         self.hidden = nn.Sequential(
-            nn.Linear(dim+1, n_neurons),
+            nn.Linear(dim + 1, n_neurons),
             nn.Tanh(),
             nn.Linear(n_neurons, n_neurons),
             nn.Tanh(),
@@ -253,12 +253,12 @@ def generate_plot(n_epochs: int, n_neurons: int,
     a voxel plot of the solution obtained by the PINN
     compared with a voxel plot of the fipy solution if dim>1 and mode!=sphere,
     if mode=exact it generates two contour plots, one with the exact
-    solution.In both cases, it also
+    solution. In both cases, it also
     returns the l2 loss in respect to
     the expected solution, be it fipy or exact.
     For the sphere, the comparison is shown in different times
     with another PINN, trained on the simpified equation for radial
-    simmetry, and the l2 loss is comput in respect to that, too.
+    simmetry, and the l2 loss is computed in respect to that, too.
     It is also calculated
     the maximum difference between those two.
 
@@ -328,6 +328,12 @@ def generate_plot(n_epochs: int, n_neurons: int,
             mode != "neumann" and mode != "exact"):
         raise ValueError("Invalid mode")
 
+    # initialize the mode-depending parameters
+    u_exact_tensor = None
+    z_test = None
+    r_bench = None
+    benchmarking_model = None
+
     # collect the two solutions
     model, loss_list = training_loop(
         n_epochs, n_neurons, n_points, dim, mode, value_x0,
@@ -337,10 +343,11 @@ def generate_plot(n_epochs: int, n_neurons: int,
         benchmarking_model = training_loop_benchmarking(
             n_epochs, n_neurons, n_points, dim, value_t0)
     elif mode != "exact":
-        history = solve_with_fipy(dim, mode, value_x0,
-                                  value_x1, value_y0, value_y1,
-                                  value_z0, value_z1, value_t0)
+        u_exact_tensor = solve_with_fipy(dim, mode, value_x0,
+                                         value_x1, value_y0, value_y1,
+                                         value_z0, value_z1, value_t0)
 
+    # set the boundaries
     low, high = (-1.0, 1.0) if mode == 'sphere' else (0.025, 0.975)
     # initializing the testing points
     spatial_axis = torch.linspace(low, high, 20)
@@ -348,225 +355,331 @@ def generate_plot(n_epochs: int, n_neurons: int,
     if mode == "sphere":
         r_bench = torch.linspace(0, 1, 20).view(-1, 1)
 
-    if dim == 1 or dim == 2:
-        axes = [spatial_axis] * dim + [t_test]
-        grids = torch.meshgrid(*axes, indexing='ij')
-        flat_grids = [g.reshape(-1, 1) for g in grids]
+    axes = [spatial_axis] * dim + [t_test]
+    grids = torch.meshgrid(*axes, indexing='ij')
+    flat_grids = [g.reshape(-1, 1) for g in grids]
 
-        if dim == 1:
+    match dim:
+        case 1:
             x_test, t_test = flat_grids
-        elif dim == 2:
+
+            model.eval()
+
+            with torch.no_grad():
+                u_pred_tensor = model(x_test, t=t_test)
+                if mode == 'exact':
+                    u_exact_tensor = exact_solution_1D(x_test, t_test)
+
+            losses = [item[0] for item in loss_list]
+            epochs = [item[1] for item in loss_list]
+
+            fig, l2_loss_text = plot_1d(mode, epochs, losses,
+                                        x_test, t_test, u_pred_tensor,
+                                        u_exact_tensor)
+
+        case 2:
             x_test, y_test, t_test = flat_grids
 
-    elif dim == 3:
-        test_axes = [spatial_axis]*dim
-        test_grids = torch.meshgrid(*test_axes, indexing='ij')
-        flat_test_grids = [g.reshape(-1, 1) for g in test_grids]
+            model.eval()
 
-        x_test, y_test, z_test = flat_test_grids
+            with torch.no_grad():
+                u_pred_tensor = model(x_test, y_test, t=t_test)
+                u_pred = u_pred_tensor.numpy()
 
-        loss_axes = [spatial_axis]*dim+[t_test]
-        loss_grids = torch.meshgrid(*loss_axes, indexing='ij')
-        flat_loss_grids = [g.reshape(-1, 1) for g in loss_grids]
+            losses = [item[0] for item in loss_list]
+            epochs = [item[1] for item in loss_list]
 
-        x_loss, y_loss, z_loss, t_loss = flat_loss_grids
-
-    model.eval()
-
-    # running the model. Again, for dim=3 a special approach since t is set
-    # in all cases, two u_pred are generated, a tensor for l2 loss and
-    # a numpy array for the graphs
-    with torch.no_grad():
-        if dim == 1:
-            u_pred_tensor = model(x_test, t=t_test)
-            u_pred = u_pred_tensor.numpy()
-            if mode == 'exact':
-                u_exact_tensor = exact_solution_1D(x_test, t_test)
-                u_exact = u_exact_tensor.numpy()
-
-        if dim == 2:
-            u_pred_tensor = model(x_test, y_test, t=t_test)
-            u_pred = u_pred_tensor.numpy()
-
-        if dim == 3:
-            u_pred_tensor = model(x_loss, y_loss, z_loss, t=t_loss)
-            u_pred = model(x_test, y_test, z_test,
-                           t=torch.full_like(x_test, 0.474)).numpy()
-
-    losses = [item[0] for item in loss_list]
-    epochs = [item[1] for item in loss_list]
-
-    if dim == 1:
-        fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(16, 5))
-
-        x_test = x_test.numpy().reshape(20, 20)
-        t_test = t_test.numpy().reshape(20, 20)
-        u_pred = u_pred.reshape(20, 20)
-        if mode == 'exact':
-            u_exact = u_exact.reshape(20, 20)
-
-        if mode != 'exact':
-            fipy_matrices = [item[0] if isinstance(
-                item, (tuple, list)) else item for item in history]
-            u_fipy = np.stack(fipy_matrices, axis=-1)
-            u_exact_tensor = torch.Tensor(u_fipy).reshape(-1, 1)
-            u_fipy = u_fipy.reshape(20, 20)
-
-        # contour plots
-        c1 = ax1.contourf(x_test, t_test, u_pred, levels=250, cmap='jet')
-        ax1.set_title('Prediction (PINN)')
-        fig.colorbar(c1, ax=ax1)
-        if mode != "exact":
-            c2 = ax2.contourf(x_test, t_test, u_fipy, levels=250, cmap='jet')
-            ax2.set_title('fipy')
-        else:
-            c2 = ax2.contourf(x_test, t_test, u_exact, levels=250, cmap='jet')
-            ax2.set_title('exact')
-
-        fig.colorbar(c2, ax=ax2)
-
-        # loss plot
-        ax3.plot(epochs, losses, label="loss")
-        ax3.set_yscale('log')
-        ax3.set_xlabel('epoch')
-        ax3.set_ylabel('loss')
-        ax3.grid(True)
-
-        plt.tight_layout()
-
-        l2_loss = nn.functional.mse_loss(u_exact_tensor, u_pred_tensor)
-        l2_loss_text = f'L2 loss={l2_loss}'
-
-    else:
-        if dim == 2:
             x_test = x_test.numpy().reshape(20, 20, 20)
             y_test = y_test.numpy().reshape(20, 20, 20)
             t_test = t_test.numpy().reshape(20, 20, 20)
             u_pred = u_pred.reshape(20, 20, 20)
 
-        elif dim == 3:
+            fig, l2_loss_text = (
+                plot_2_or_3d(mode, dim, x_test, y_test, t_test,
+                             model,
+                             u_pred,
+                             u_pred_tensor, epochs,
+                             losses, n_points,
+                             u_exact_tensor=u_exact_tensor,
+                             r_bench=r_bench,
+                             benchmarking_model=benchmarking_model)
+            )
+
+        case 3:
+            test_axes = [spatial_axis] * dim
+            test_grids = torch.meshgrid(*test_axes, indexing='ij')
+            flat_test_grids = [g.reshape(-1, 1) for g in test_grids]
+
+            x_test, y_test, z_test = flat_test_grids
+
+            x_loss, y_loss, z_loss, t_loss = flat_grids
+
+            model.eval()
+
+            with torch.no_grad():
+                u_pred_tensor = model(x_loss, y_loss, z_loss, t=t_loss)
+                u_pred = model(x_test, y_test, z_test,
+                               t=torch.full_like(x_test, 0.474)).numpy()
+
+            losses = [item[0] for item in loss_list]
+            epochs = [item[1] for item in loss_list]
+
             x_test = x_test.numpy().reshape(20, 20, 20)
             y_test = y_test.numpy().reshape(20, 20, 20)
             z_test = z_test.numpy().reshape(20, 20, 20)
             u_pred = u_pred.reshape(20, 20, 20)
 
-        ds = 1
-        x_ds = x_test[::ds, ::ds, ::ds]
-        y_ds = y_test[::ds, ::ds, ::ds]
-        z_ds = z_test[::ds, ::ds,
-                      # freeze time for 3d
-                      ::ds] if dim == 3 else t_test[::ds, ::ds, ::ds]
-        u_ds = u_pred[::ds, ::ds, ::ds]
+            fig, l2_loss_text = (
+                plot_2_or_3d(mode, dim, x_test, y_test, t_test,
+                             model,
+                             u_pred,
+                             u_pred_tensor, epochs,
+                             losses, n_points,
+                             u_exact_tensor=u_exact_tensor,
+                             r_bench=r_bench, z_test=z_test,
+                             benchmarking_model=benchmarking_model)
+            )
 
-        # create the points for the voxel plot
-        # to rescale the axes
-        n = 20
+    return fig, l2_loss_text
 
-        x_edges = np.linspace(x_ds.min(), x_ds.max(), n + 1)
-        y_edges = np.linspace(y_ds.min(), y_ds.max(), n + 1)
-        z_edges = np.linspace(z_ds.min(), z_ds.max(), n + 1) if dim == 3 else \
-            np.linspace(t_test.min(), t_test.max(), n + 1)
 
-        X, Y, Z = np.meshgrid(x_edges, y_edges, z_edges, indexing='ij')
+def plot_2_or_3d(mode, dim, x_test, y_test,
+                 t_test, model,
+                 u_pred, u_pred_tensor, epochs, losses, n_points,
+                 u_exact_tensor=None, z_test=None, r_bench=None,
+                 benchmarking_model=None):
+    """
+    Generates the plots for the 2D and 3D case.
+    Namely, it generates the voxel
+    plots of the model's solution and the fipy one, as well as an
+    epochs-loss plot. It also calculates the L2 loss.
+    In the case of the spherical problem, it also generates a
+    radial plot of the solution.
 
-        grid_shape = x_ds.shape
+    Parameters
+    ----------
+        mode: str
+            The type of boundary conditions applied.
+        dim: int,
+            The number of spatial dimensions.
+        x_test: np.ndarray
+            The testing points' x coordinates.
+        y_test: np.ndarray
+            The testing points' y coordinates.
+        t_test: np.ndarray
+            The testing times.
+        model: nn.Module
+            The trained PINN.
+        u_pred: np.ndarray
+            The predicted solution in the form of a numpy array
+            (in 3D, with frozen time).
+        u_pred_tensor: torch.Tensor
+            The predicted solution.
+        epochs: list
+            A list containing a number per epoch.
+        losses: list
+            The list containing the loss, in order of epochs.
+        n_points: int
+            The number of points to be tested.
+        u_exact_tensor: torch.Tensor = None
+            The fipy solution, depending on the mode.
+        z_test: np.ndarray = None
+            The testing points' z coordinates.
+        r_bench: torch.Tensor
+            The tensor with the radial coordinates
+            for benchmarking the spherical mode.
+        benchmarking_model: nn.Module = None
+            The model with one dimension less for the radial benchmarking.
 
-        # if we have a sphere we want to only see it
-        # so the condition for voxels is different
-        if mode != 'sphere':
-            voxels = np.ones(grid_shape, dtype=bool)
-            hole = (x_ds > 0.6) & (y_ds < 0.4) & (z_ds > 0.6)
-            voxels[hole] = False
-        else:
-            if mode == 'sphere':
-                r_squared_ds = x_ds**2 + y_ds**2 + \
-                    (z_ds**2 if dim == 3 else 0.0)
-                voxels = r_squared_ds <= 1.0
+    Returns
+    -------
+        fig:Figure
+            A figure with the aformentioned plots.
+        l2_loss:str
+            Returns a string indicationg the l2_loss.
+    """
 
-        norm_pred = plt.Normalize(u_ds.min(), u_ds.max())
-        colors = cm.viridis(norm_pred(u_ds))
-        colors[..., 3] = 1.0
+    ds = 1
+    x_ds = x_test[::ds, ::ds, ::ds]
+    y_ds = y_test[::ds, ::ds, ::ds]
+    z_ds = z_test[::ds, ::ds,
+                  # freeze time for 3d
+                  ::ds] if dim == 3 else t_test[::ds, ::ds, ::ds]
+    u_ds = u_pred[::ds, ::ds, ::ds]
 
-        if mode != 'sphere':
-            fipy_matrices = [item[0] if isinstance(
-                item, (tuple, list)) else item for item in history]
-            u_exact = np.stack(fipy_matrices, axis=-1)
-            u_exact_tensor = torch.Tensor(u_exact).reshape(-1, 1)
-            u_exact_ds = u_exact[::ds, ::ds, ::ds]
-            norm_exact = plt.Normalize(u_exact_ds.min(), u_exact_ds.max())
+    # create the points for the voxel plot
+    # to rescale the axes
+    n = 20
 
-            if dim == 3:
-                u_exact = history[9][0]  # fixing t
-                u_exact_ds = u_exact[::ds, ::ds, ::ds]
+    x_edges = np.linspace(x_ds.min(), x_ds.max(), n + 1)
+    y_edges = np.linspace(y_ds.min(), y_ds.max(), n + 1)
+    z_edges = (
+        np.linspace(z_ds.min(), z_ds.max(), n + 1)
+        if dim == 3
+        else np.linspace(t_test.min(), t_test.max(), n + 1)
+    )
 
-            # set the color scale
-            colors_exact = cm.viridis(norm_exact(u_exact_ds))
-            colors_exact[..., 3] = 1.0
+    X, Y, Z = np.meshgrid(x_edges, y_edges, z_edges, indexing='ij')
 
-        fig = plt.figure(figsize=(16, 5))
+    grid_shape = x_ds.shape
 
-        # voxel plot of the prediction
-        ax1 = fig.add_subplot(1, 3, 1, projection='3d')
+    # if we have a sphere we want to only see it
+    # so the condition for voxels is different
+    if mode != 'sphere':
+        voxels = np.ones(grid_shape, dtype=bool)
+        hole = (x_ds > 0.6) & (y_ds < 0.4) & (z_ds > 0.6)
+        voxels[hole] = False
+    else:
+        r_squared_ds = (
+            x_ds**2 + y_ds**2 +
+            (z_ds**2 if dim == 3 else 0.0)
+        )
+        voxels = r_squared_ds <= 1.0
 
-        ax1.voxels(X, Y, Z, voxels, facecolors=colors,
-                   edgecolor='k', linewidth=0.2)
-        ax1.set_title("Prediction (PINN)")
+    norm_pred = plt.Normalize(u_ds.min(), u_ds.max())
+    colors = cm.viridis(norm_pred(u_ds))
+    colors[..., 3] = 1.0
 
-        if mode != 'sphere':
-            # voxel plot of the fipy solution
-            ax_exact = fig.add_subplot(1, 3, 2, projection='3d')
-            ax_exact.voxels(X, Y, Z, voxels, facecolors=colors_exact,
-                            edgecolor='k', linewidth=0.2)
-            ax_exact.set_title("Exact (FiPy)")
-        else:
-            # plot comparing u(r,t)
-            ax_r = fig.add_subplot(1, 3, 2)
+    if mode != 'sphere':
+        u_all = u_exact_tensor.numpy().reshape((20,) * (dim + 1))
+        u_exact = u_all[..., 9] if dim == 3 else u_all  # (20, 20, 20)
+        u_exact_ds = u_exact[::ds, ::ds, ::ds]
 
-            t_values = (0.0, 0.25, 0.5, 0.75, 1.0)
-            colors = cm.viridis(np.linspace(0, 1, len(t_values)))
+        norm_exact = plt.Normalize(u_exact_ds.min(), u_exact_ds.max())
 
-            for t_val, color in zip(t_values, colors):
-                with torch.no_grad():
-                    t_fixed = torch.full_like(r_bench, t_val)
-                    u_radial = benchmarking_model(
-                        r_bench, t=t_fixed).numpy().flatten()
-                    if dim == 2:
-                        # (x, 0) for simplicity
-                        u_cart_ray = model(r_bench, torch.zeros_like(
-                            r_bench), t=t_fixed).numpy().flatten()
-                    else:
-                        # (x, 0, 0) for simplicity
-                        u_cart_ray = model(r_bench, torch.zeros_like(r_bench),
-                                           torch.zeros_like(r_bench),
-                                           t=t_fixed).numpy().flatten()
+        # set the color scale
+        colors_exact = cm.viridis(norm_exact(u_exact_ds))
+        colors_exact[..., 3] = 1.0
 
-                ax_r.plot(r_bench.numpy().flatten(), u_cart_ray,
-                          color=color, label=f'Cartesian t={t_val}')
-                ax_r.plot(r_bench.numpy().flatten(),
-                          u_radial, '--', color=color,
-                          label=f'Radial t={t_val}')
+    fig = plt.figure(figsize=(16, 5))
 
-            ax_r.set_xlabel('r')
-            ax_r.set_ylabel('u(r, t)')
-            ax_r.legend()
-            ax_r.grid(True)
+    # voxel plot of the prediction
+    ax1 = fig.add_subplot(1, 3, 1, projection='3d')
 
-        # plot of the loss
-        ax2 = fig.add_subplot(1, 3, 3)
-        ax2.plot(epochs, losses, label="loss")
-        ax2.set_yscale('log')
-        ax2.set_xlabel('epoch')
-        ax2.set_ylabel('loss')
-        ax2.grid(True)
+    ax1.voxels(X, Y, Z, voxels, facecolors=colors,
+               edgecolor='k', linewidth=0.2)
+    ax1.set_title("Prediction (PINN)")
 
-        plt.tight_layout()
-        if mode != 'sphere':
-            # compute the loss
-            l2_loss = nn.functional.mse_loss(u_exact_tensor, u_pred_tensor)
+    if mode != 'sphere':
+        # voxel plot of the fipy solution
+        ax_exact = fig.add_subplot(1, 3, 2, projection='3d')
+        ax_exact.voxels(X, Y, Z, voxels, facecolors=colors_exact,
+                        edgecolor='k', linewidth=0.2)
+        ax_exact.set_title("Exact (FiPy)")
+    else:
+        # plot comparing u(r,t)
+        ax_r = fig.add_subplot(1, 3, 2)
 
-            l2_loss_text = f'L2 loss={l2_loss}'
-        else:
-            l2_loss_text = l2_loss_sphere(
-                n_points, model, benchmarking_model, dim)
+        t_values = (0.0, 0.25, 0.5, 0.75, 1.0)
+        colors = cm.viridis(np.linspace(0, 1, len(t_values)))
 
+        for t_val, color in zip(t_values, colors):
+            with torch.no_grad():
+                t_fixed = torch.full_like(r_bench, t_val)
+                u_radial = benchmarking_model(
+                    r_bench, t=t_fixed).numpy().flatten()
+                if dim == 2:
+                    # (x, 0) for simplicity
+                    u_cart_ray = model(r_bench, torch.zeros_like(
+                        r_bench), t=t_fixed).numpy().flatten()
+                else:
+                    # (x, 0, 0) for simplicity
+                    u_cart_ray = model(r_bench, torch.zeros_like(r_bench),
+                                       torch.zeros_like(r_bench),
+                                       t=t_fixed).numpy().flatten()
+
+            ax_r.plot(r_bench.numpy().flatten(), u_cart_ray,
+                      color=color, label=f'Cartesian t={t_val}')
+            ax_r.plot(r_bench.numpy().flatten(),
+                      u_radial, '--', color=color,
+                      label=f'Radial t={t_val}')
+
+        ax_r.set_xlabel('r')
+        ax_r.set_ylabel('u(r, t)')
+        ax_r.legend()
+        ax_r.grid(True)
+
+    # plot of the loss
+    ax2 = fig.add_subplot(1, 3, 3)
+    ax2.plot(epochs, losses, label="loss")
+    ax2.set_yscale('log')
+    ax2.set_xlabel('epoch')
+    ax2.set_ylabel('loss')
+    ax2.grid(True)
+
+    plt.tight_layout()
+
+    l2_loss_text = (
+        l2_loss_sphere(n_points, model, benchmarking_model, dim)
+        if mode == 'sphere'
+        else f'L2 loss={nn.functional.mse_loss(u_exact_tensor,
+                                               u_pred_tensor)}')
+
+    return fig, l2_loss_text
+
+
+def plot_1d(mode: str, epochs: list, losses: list, x_test: np.ndarray,
+            t_test: np.ndarray, u_pred_tensor: torch.Tensor,
+            u_exact_tensor: torch.Tensor) -> tuple[Figure, str]:
+    """
+    Generates the plots for the 1D case. Namely, it generates the contour
+    plots of the model's solution and the fipy/exact one, as well as an
+    epochs-loss plot. It also calculates the L2 loss.
+
+    Parameters
+    ----------
+        mode: str
+            The type of boundary conditions applied.
+        epochs: list
+            A list containing a number per epoch.
+        losses: list
+            The list containing the loss, in order of epochs.
+        x_test: np.ndarray
+            The testing points.
+        t_test: np.ndarray
+            The testing times.
+        u_pred_tensor: torch.Tensor
+            The predicted solution.
+        u_exact_tensor: torch.Tensor = None
+            The exact solution or the fipy solution depending on the mode.
+
+    Returns
+    -------
+        fig:Figure
+            A figure with the aformentioned plots.
+        l2_loss:str
+            Returns a string indicationg the l2_loss.
+    """
+
+    u_pred = u_pred_tensor.numpy()
+
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(16, 5))
+
+    x_test = x_test.numpy().reshape(20, 20)
+    t_test = t_test.numpy().reshape(20, 20)
+    u_pred = u_pred.reshape(20, 20)
+
+    u_exact = u_exact_tensor.numpy()
+    u_exact = u_exact.reshape(20, 20)
+
+    # contour plots
+    c1 = ax1.contourf(x_test, t_test, u_pred, levels=250, cmap='jet')
+    ax1.set_title('Prediction (PINN)')
+    fig.colorbar(c1, ax=ax1)
+
+    c2 = ax2.contourf(x_test, t_test, u_exact, levels=250, cmap='jet')
+    ax2.set_title('exact' if mode == "exact" else 'fipy')
+
+    fig.colorbar(c2, ax=ax2)
+
+    # loss plot
+    ax3.plot(epochs, losses, label="loss")
+    ax3.set_yscale('log')
+    ax3.set_xlabel('epoch')
+    ax3.set_ylabel('loss')
+    ax3.grid(True)
+
+    plt.tight_layout()
+    l2_loss = nn.functional.mse_loss(u_exact_tensor, u_pred_tensor)
+    l2_loss_text = f'L2 loss={l2_loss}'
     return fig, l2_loss_text

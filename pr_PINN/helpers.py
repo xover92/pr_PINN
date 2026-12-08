@@ -38,21 +38,20 @@ def lhs_sample_generator(n_points: int,
         raise ValueError("dim must be either 1, 2 or 3")
 
     # create the points
-    sampler = qmc.LatinHypercube(d=dim+1, seed=42)
+    sampler = qmc.LatinHypercube(d=dim + 1, seed=42)
     lhs_samples = sampler.random(n_points)
 
     # make them usable, first a tensor then an easily unpackable tuple
     lhs_samples = torch.Tensor(lhs_samples)
     lhs_samples.requires_grad = True
     lhs_samples_tuple = tuple(
-        (lhs_samples[:, i].view(-1, 1)) for i in range(dim+1))
+        (lhs_samples[:, i].view(-1, 1)) for i in range(dim + 1))
 
     return lhs_samples_tuple
 
 
 def lhs_sample_generator_sphere_boundary(
-    n_points: int, dim: int,
-) -> tuple[torch.Tensor, torch.Tensor] | tuple[
+    n_points: int, dim: int) -> tuple[torch.Tensor, torch.Tensor] | tuple[
         torch.Tensor, torch.Tensor, torch.Tensor]:
     """
     Generates a number of points on the unit sphere/circle boundary using lhs.
@@ -79,25 +78,26 @@ def lhs_sample_generator_sphere_boundary(
         raise ValueError("dim must be either 2 or 3")
 
     lhs_samples_tuple = lhs_sample_generator(
-        n_points, dim-1)
+        n_points, dim - 1)
 
     # then they are transformed into polar/spherical coords
-    if dim == 3:
-        longitude = lhs_samples_tuple[0]*2*math.pi
-        # not by rescaling for spatial uniformity
-        colatitude = torch.acos(1 - 2*lhs_samples_tuple[1])
+    match dim:
+        case 2:
+            theta = lhs_samples_tuple[0] * 2 * math.pi
 
-        x = torch.sin(colatitude)*torch.cos(longitude)
-        y = torch.sin(colatitude)*torch.sin(longitude)
-        z = torch.cos(colatitude)
-        return x, y, z
+            x = torch.cos(theta)
+            y = torch.sin(theta)
+            return x, y
 
-    if dim == 2:
-        theta = lhs_samples_tuple[0]*2*math.pi
+        case 3:
+            longitude = lhs_samples_tuple[0] * 2 * math.pi
+            # not by rescaling for spatial uniformity
+            colatitude = torch.acos(1 - 2 * lhs_samples_tuple[1])
 
-        x = torch.cos(theta)
-        y = torch.sin(theta)
-        return x, y
+            x = torch.sin(colatitude) * torch.cos(longitude)
+            y = torch.sin(colatitude) * torch.sin(longitude)
+            z = torch.cos(colatitude)
+            return x, y, z
 
 
 def lhs_sample_generator_sphere_inside(
@@ -134,28 +134,30 @@ def lhs_sample_generator_sphere_inside(
     t = lhs_samples_tuple[dim]
 
     # then they are transformed them into polar/spherical coords
-    if dim == 3:
-        # reshaped for volume uniformity
-        radius = torch.pow(lhs_samples_tuple[2], 1/3)
-        longitude = lhs_samples_tuple[0]*2*math.pi
-        # not by rescaling for spatial uniformity
-        colatitude = torch.acos(1 - 2*lhs_samples_tuple[1])
+    match dim:
+        case 2:
+            # resh for area uniformity
+            theta = lhs_samples_tuple[0] * 2 * math.pi
+            radius = torch.sqrt(lhs_samples_tuple[1])
 
-        x = (radius*torch.sin(colatitude)*torch.cos(longitude)
-             ).detach().requires_grad_(True)
-        y = (radius*torch.sin(colatitude)*torch.sin(longitude)
-             ).detach().requires_grad_(True)
-        z = (radius*torch.cos(colatitude)).detach().requires_grad_(True)
+            x = (radius * torch.cos(theta)).detach().requires_grad_(True)
+            y = (radius * torch.sin(theta)).detach().requires_grad_(True)
+            return x, y, t
 
-        return x, y, z, t
-    if dim == 2:
-        # resh for area uniformity
-        theta = lhs_samples_tuple[0]*2*math.pi
-        radius = torch.sqrt(lhs_samples_tuple[1])
+        case 3:
+            # reshaped for volume uniformity
+            radius = torch.pow(lhs_samples_tuple[2], 1 / 3)
+            longitude = lhs_samples_tuple[0] * 2 * math.pi
+            # not by rescaling for spatial uniformity
+            colatitude = torch.acos(1 - 2 * lhs_samples_tuple[1])
 
-        x = (radius*torch.cos(theta)).detach().requires_grad_(True)
-        y = (radius*torch.sin(theta)).detach().requires_grad_(True)
-        return x, y, t
+            x = (radius * torch.sin(colatitude) * torch.cos(longitude)
+                 ).detach().requires_grad_(True)
+            y = (radius * torch.sin(colatitude) * torch.sin(longitude)
+                 ).detach().requires_grad_(True)
+            z = (radius * torch.cos(colatitude)).detach().requires_grad_(True)
+
+            return x, y, z, t
 
 
 def exact_solution_1D(x: torch.Tensor,
@@ -184,9 +186,9 @@ def exact_solution_1D(x: torch.Tensor,
             namely (1+e^(((R/(6*D))**0.5)*x-5*R*t/6))^-2.
     """
 
-    exponent = ((R/(6*D))**0.5)*x-5*R*t/6
+    exponent = ((R / (6 * D))**0.5) * x - 5 * R * t / 6
     exp = torch.exp(exponent)
-    exact_solution = (1+exp)**(-2)
+    exact_solution = (1 + exp)**(-2)
     return exact_solution
 
 
@@ -228,8 +230,9 @@ def solve_with_fipy(dim: int, mode: str,
 
     Returns
     -------
-        history:list
-            A list containing u(vec(x), t) for 20^(dim+1) data points.
+        u_fipy_tensor:torch.Tensor
+            The fipy solution containing u(vec(x), t) for
+            20^(dim+1) data points.
 
     Raises
     ------
@@ -251,17 +254,21 @@ def solve_with_fipy(dim: int, mode: str,
     dy = dx
     dz = dx
 
-    if dim == 1:
-        mesh = Grid1D(dx=dx, nx=nx)
-    if dim == 2:
-        mesh = Grid2D(dx=dx, dy=dy, nx=nx, ny=ny)
-    if dim == 3:
-        mesh = Grid3D(dx=dx, dy=dy, dz=dz, nx=nx, ny=ny, nz=nz)
+    match dim:
+        case 1:
+            mesh = Grid1D(dx=dx, nx=nx)
+            shape = (nx)
+        case 2:
+            mesh = Grid2D(dx=dx, dy=dy, nx=nx, ny=ny)
+            shape = (nx, ny)
+        case 3:
+            mesh = Grid3D(dx=dx, dy=dy, dz=dz, nx=nx, ny=ny, nz=nz)
+            shape = (nx, ny, nz)
 
     phi = CellVariable(name='solution variable', mesh=mesh, value=value_t0)
 
     # define kpp-fisher
-    eq = TransientTerm() == DiffusionTerm(coeff=D) + R*phi*(1-phi)
+    eq = TransientTerm() == DiffusionTerm(coeff=D) + R * phi * (1 - phi)
 
     # set boundary conditions
     if mode == 'dirichlet':
@@ -295,12 +302,7 @@ def solve_with_fipy(dim: int, mode: str,
     history = []
     t = 0.0
     # first step
-    if dim == 1:
-        history.append((np.array(phi.value).reshape((nx)), t))
-    if dim == 2:
-        history.append((np.array(phi.value).reshape((nx, ny)), t))
-    if dim == 3:
-        history.append((np.array(phi.value).reshape((nx, ny, nz)), t))
+    history.append((np.array(phi.value).reshape(shape), t))
 
     dt = 1 / steps
     for step in range(steps):
@@ -308,11 +310,11 @@ def solve_with_fipy(dim: int, mode: str,
         eq.solve(var=phi,
                  dt=dt)
         t += dt
-        if dim == 1:
-            history.append((np.array(phi.value).reshape((nx)), t))
-        if dim == 2:
-            history.append((np.array(phi.value).reshape((nx, ny)), t))
-        if dim == 3:
-            history.append((np.array(phi.value).reshape((nx, ny, nz)), t))
+        history.append((np.array(phi.value).reshape(shape), t))
 
-    return history
+    fipy_matrices = [item[0] if isinstance(
+        item, (tuple, list)) else item for item in history]
+    u_fipy = np.stack(fipy_matrices, axis=-1)
+    u_fipy_tensor = torch.Tensor(u_fipy).reshape(-1, 1)
+
+    return u_fipy_tensor

@@ -324,29 +324,31 @@ def loss_function(*coordinates: torch.Tensor, mode: str = "dirichlet",
     loss_ic = torch.mean((u_pr-u_ex)**2)
 
     # boundary conditions loss
-    if mode == 'neumann':
-        loss_bc = neumann_condition(*coordinates, t=t, model=model)
-    elif mode == 'exact':
-        u_0_pr = model(torch.zeros_like(t), t=t)
-        u_1_pr = model(torch.full_like(t, 1), t=t)
-        u_0_ex = exact_solution_1D(torch.zeros_like(t), t=t)
-        u_1_ex = exact_solution_1D(torch.full_like(t, 1), t=t)
+    match mode:
+        case 'neumann':
+            loss_bc = neumann_condition(*coordinates, t=t, model=model)
 
-        loss_bc = torch.mean((u_0_pr - u_0_ex)**2) + \
-            torch.mean((u_1_ex-u_1_pr)**2)
-    elif mode == 'dirichlet':
-        # to avoid disagreements in the angles
-        t_bc = 0.05 + (1 - 0.05) * t
-        loss_bc = dirichlet_condition(*coordinates, t=t_bc,
-                                      model=model, value_x0=value_x0,
-                                      value_x1=value_x1,
-                                      value_y0=value_y0,
-                                      value_y1=value_y1,
-                                      value_z0=value_z0,
-                                      value_z1=value_z1)
-    else:
-        raise ValueError(
-            "mode must be dirichlet or neumann or exact")
+        case 'exact':
+            u_0_pr = model(torch.zeros_like(t), t=t)
+            u_1_pr = model(torch.ones_like(t), t=t)
+            u_0_ex = exact_solution_1D(torch.zeros_like(t), t=t)
+            u_1_ex = exact_solution_1D(torch.ones_like(t), t=t)
+
+            loss_bc = torch.mean((u_0_pr - u_0_ex)**2) + \
+                torch.mean((u_1_ex-u_1_pr)**2)
+        case 'dirichlet':
+            # to avoid disagreements in the angles
+            t_bc = 0.05 + (1 - 0.05) * t
+            loss_bc = dirichlet_condition(*coordinates, t=t_bc,
+                                          model=model, value_x0=value_x0,
+                                          value_x1=value_x1,
+                                          value_y0=value_y0,
+                                          value_y1=value_y1,
+                                          value_z0=value_z0,
+                                          value_z1=value_z1)
+        case _:
+            raise ValueError(
+                "mode must be dirichlet or neumann or exact")
 
     # residual loss
     loss_pde = torch.mean(pde_residual(*coordinates, t=t, model=model)**2)

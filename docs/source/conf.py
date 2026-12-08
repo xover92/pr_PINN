@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.abspath(
 project = 'pr_PINN'
 copyright = '2026, Francesco-Colombo'
 author = 'Francesco-Colombo'
-release = '0.2.8'
+release = '0.2.9'
 
 master_doc = 'index'
 
@@ -58,7 +58,8 @@ html_static_path = ['_static']
 
 # -- Options for PDF output --------------------------------------------------
 
-# Grouping the document tree into LaTeX files. List of tuples# (source start file, target name, title, author, documentclass [howto/manual]).
+# Grouping the document tree into LaTeX files. List of tuples# (source
+# start file, target name, title, author, documentclass [howto/manual]).
 latex_engine = 'xelatex'
 latex_documents = [('index', 'pr_PINN.tex',
                     u'pr_PINN - PINN for pattern recognition course', u'Francesco Colombo', 'manual'),]
