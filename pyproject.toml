@@ -1,6 +1,6 @@
 [project]
 name = 'pr_PINN'
-version = '0.2.11'
+version = '0.3.0'
 authors = [
   { name='Francesco Colombo', email='francesco.colombo10@studio.unibo.it' },
 ]
@@ -34,6 +34,7 @@ dependencies = [
   'matplotlib',
   'IPython',
   'fipy',
+  'dask',
 ]
 
 [project.scripts]

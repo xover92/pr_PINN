@@ -197,7 +197,7 @@ def solve_with_fipy(dim: int, mode: str,
                     value_y0: float, value_y1: float, value_z0: float,
                     value_z1: float,
                     value_t0: float,
-                    D: float = 0.01, R: float = 1) -> list:
+                    D: float = 0.01, R: float = 1) -> torch.Tensor:
     """
     Solves the equation with fipy with
     dirichlet or neumann boundary conditions for a
@@ -257,7 +257,7 @@ def solve_with_fipy(dim: int, mode: str,
     match dim:
         case 1:
             mesh = Grid1D(dx=dx, nx=nx)
-            shape = (nx)
+            shape = (nx,)
         case 2:
             mesh = Grid2D(dx=dx, dy=dy, nx=nx, ny=ny)
             shape = (nx, ny)
@@ -302,7 +302,7 @@ def solve_with_fipy(dim: int, mode: str,
     history = []
     t = 0.0
     # first step
-    history.append((np.array(phi.value).reshape(shape), t))
+    history.append((np.array(phi.value).reshape(shape, order='F'), t))
 
     dt = 1 / steps
     for step in range(steps):
@@ -310,7 +310,7 @@ def solve_with_fipy(dim: int, mode: str,
         eq.solve(var=phi,
                  dt=dt)
         t += dt
-        history.append((np.array(phi.value).reshape(shape), t))
+        history.append((np.array(phi.value).reshape(shape, order='F'), t))
 
     fipy_matrices = [item[0] if isinstance(
         item, (tuple, list)) else item for item in history]

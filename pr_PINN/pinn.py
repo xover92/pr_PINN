@@ -1,3 +1,4 @@
+from dask import delayed, compute
 import torch
 import torch.nn as nn
 from matplotlib.figure import Figure
@@ -340,8 +341,14 @@ def generate_plot(n_epochs: int, n_neurons: int,
         value_x1, value_y0, value_y1,
         value_z0, value_z1, value_t0)
     if mode == 'sphere':
-        benchmarking_model = training_loop_benchmarking(
+        t_l_d = delayed(training_loop)(
+            n_epochs, n_neurons, n_points, dim, mode, value_x0,
+            value_x1, value_y0, value_y1,
+            value_z0, value_z1, value_t0)
+        t_l_bench_d = delayed(training_loop_benchmarking)(
             n_epochs, n_neurons, n_points, dim, value_t0)
+        (model, loss_list), benchmarking_model = compute(
+            t_l_d, t_l_bench_d)
     elif mode != "exact":
         u_exact_tensor = solve_with_fipy(dim, mode, value_x0,
                                          value_x1, value_y0, value_y1,

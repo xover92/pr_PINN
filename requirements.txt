@@ -8,3 +8,4 @@ IPython
 sphinx_rtd_theme
 nbsphinx
 fipy
+dask

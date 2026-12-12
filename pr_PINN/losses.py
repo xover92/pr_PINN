@@ -38,30 +38,22 @@ def pde_residual(*coordinates: torch.Tensor,
 
     u = model(*coordinates, t=t)
 
-    # temporal derivative
-    du_dt = torch.autograd.grad(u, t, torch.ones_like(
-        u), create_graph=True)[0]
+    *du_dx, du_dt = torch.autograd.grad(u, (*coordinates, t),
+                                        create_graph=True,
+                                        grad_outputs=torch.ones_like(u))
 
     # compute the laplacian
-    laplacian = 0
-    for coord in coordinates:
-        # first derivative
-        du_dcoord = torch.autograd.grad(
-            u, coord, create_graph=True, grad_outputs=torch.ones_like(u))[0]
-        # second derivative
-        d2u_dcoord2 = torch.autograd.grad(
-            du_dcoord, coord, create_graph=True,
-            grad_outputs=torch.ones_like(du_dcoord))[0]
-
-        laplacian += d2u_dcoord2
+    laplacian = sum(
+        torch.autograd.grad(du, c, torch.ones_like(du), create_graph=True)[0]
+        for du, c in zip(du_dx, coordinates))
 
     # kpp-fisher residual
-    residual = du_dt-D*(laplacian)-R*u*(1-u)
+    residual = du_dt - D * (laplacian) - R * u * (1 - u)
     return residual
 
 
 def pde_residual_benchmark(r: torch.Tensor,
-                           t: torch.Tensor, model: nn.Module,  d: int,
+                           t: torch.Tensor, model: nn.Module, d: int,
                            D: float = 0.01, R: float = 1) -> torch.Tensor:
     """
     Calculates the residual of the KPP-Fisher equation, simplified for
@@ -106,7 +98,8 @@ def pde_residual_benchmark(r: torch.Tensor,
         grad_outputs=torch.ones_like(du_dr))[0]
 
     # kpp-fisher residual
-    residual = du_dt-D*(d2u_dr2+(d-1)*torch.pow(r, -1)*du_dr)-R*u*(1-u)
+    residual = du_dt - D * (d2u_dr2 + (d - 1) *
+                            torch.pow(r, -1) * du_dr) - R * u * (1 - u)
     return residual
 
 
@@ -141,7 +134,7 @@ def loss_function_sphere_benchmark(r: torch.Tensor,
     # initial condition loss
     u_pr = model(r, t=torch.zeros_like(t))
     u_ex = torch.full_like(t, value_t0)
-    loss_ic = torch.mean((u_pr-u_ex)**2)
+    loss_ic = torch.mean((u_pr - u_ex)**2)
 
     # boundary conditions loss (neumann & regularity)
     r_0 = torch.zeros_like(r, requires_grad=True)
@@ -154,13 +147,13 @@ def loss_function_sphere_benchmark(r: torch.Tensor,
     du_dr_1 = torch.autograd.grad(
         u_pr_1, r_1, create_graph=True,
         grad_outputs=torch.ones_like(u_pr))[0]
-    loss_bc = torch.mean(du_dr_0**2)+torch.mean(du_dr_1**2)
+    loss_bc = torch.mean(du_dr_0**2) + torch.mean(du_dr_1**2)
 
     # residual loss
     loss_pde = torch.mean(pde_residual_benchmark(r, t=t, model=model, d=d)**2)
 
     # total loss
-    loss = loss_bc+loss_ic+loss_pde
+    loss = loss_bc + loss_ic + loss_pde
 
     return loss
 
@@ -258,7 +251,7 @@ def dirichlet_condition(*coordinates: torch.Tensor,
 
             u_pr = model(*boundary_coords, t=t)
             u_ex = u_ex_matrix[i][boundary_index]
-            loss += torch.mean((u_pr-u_ex)**2)
+            loss += torch.mean((u_pr - u_ex)**2)
     return loss
 
 
@@ -321,7 +314,7 @@ def loss_function(*coordinates: torch.Tensor, mode: str = "dirichlet",
             coordinates[0], torch.zeros_like(coordinates[0]))
     else:
         u_ex = torch.full_like(t, value_t0)
-    loss_ic = torch.mean((u_pr-u_ex)**2)
+    loss_ic = torch.mean((u_pr - u_ex)**2)
 
     # boundary conditions loss
     match mode:
@@ -335,7 +328,7 @@ def loss_function(*coordinates: torch.Tensor, mode: str = "dirichlet",
             u_1_ex = exact_solution_1D(torch.ones_like(t), t=t)
 
             loss_bc = torch.mean((u_0_pr - u_0_ex)**2) + \
-                torch.mean((u_1_ex-u_1_pr)**2)
+                torch.mean((u_1_ex - u_1_pr)**2)
         case 'dirichlet':
             # to avoid disagreements in the angles
             t_bc = 0.05 + (1 - 0.05) * t
@@ -354,7 +347,7 @@ def loss_function(*coordinates: torch.Tensor, mode: str = "dirichlet",
     loss_pde = torch.mean(pde_residual(*coordinates, t=t, model=model)**2)
 
     # total loss
-    loss = loss_bc+loss_ic+loss_pde
+    loss = loss_bc + loss_ic + loss_pde
 
     return loss
 
@@ -386,10 +379,14 @@ def neumann_condition_sphere(*coordinates: torch.Tensor,
     output_type = torch.ones_like(u_b)  # necessary for flake8 linetoolong
 
     # compute the first derivative and sum it to the loss
-    neumann = sum(torch.autograd.grad(u_b, coord, create_graph=True,
-                                      grad_outputs=output_type)[0]*coord
-                  for coord in coordinates)
+    grads = torch.autograd.grad(
+        u_b,
+        coordinates,
+        output_type,
+        create_graph=True)
+    neumann = sum(g * c for g, c in zip(grads, coordinates))
     loss += torch.mean(neumann**2)
+
     return loss
 
 
@@ -441,9 +438,9 @@ def loss_function_sphere(*coordinates: torch.Tensor, t: torch.Tensor,
     # initial condition loss
     u_pr = model(*coordinates, t=torch.zeros_like(t))
     u_ex = torch.full_like(t, value_t0)
-    loss_ic = torch.mean((u_pr-u_ex)**2)
+    loss_ic = torch.mean((u_pr - u_ex)**2)
 
-    total_loss = loss_bc+loss_pde+loss_ic
+    total_loss = loss_bc + loss_pde + loss_ic
     return total_loss
 
 
