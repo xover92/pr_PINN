@@ -4,4 +4,4 @@
 __author__ = ['Francesco Colombo']
 __email__ = ['francesco.colombo10@studio.unibo.it']
 
-__version__ = '0.3.0'
+__version__ = '0.3.1'
