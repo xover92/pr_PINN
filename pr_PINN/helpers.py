@@ -300,11 +300,13 @@ def solve_with_fipy(dim: int, mode: str,
     # record solutions for 20 time steps
     steps = 19
     history = []
-    t = 0.0
+    t = 0.025
+
+    dt = 0.95 / steps
     # first step
+    eq.solve(var=phi, dt=t)
     history.append((np.array(phi.value).reshape(shape, order='F'), t))
 
-    dt = 1 / steps
     for step in range(steps):
         # time.setValue(t)
         eq.solve(var=phi,

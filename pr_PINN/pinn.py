@@ -8,6 +8,7 @@ import matplotlib.cm as cm
 from .helpers import (
     lhs_sample_generator,
     lhs_sample_generator_sphere_inside,
+    lhs_sample_generator_sphere_boundary,
     solve_with_fipy,
     exact_solution_1D,
 )
@@ -154,6 +155,13 @@ def training_loop(n_epochs: int, n_neurons: int,
     else:
         all_samples = list(lhs_sample_generator_sphere_inside(n_points, dim))
 
+        # generate the boundary points and make them usable
+        boundary_coords = lhs_sample_generator_sphere_boundary(n_points, dim)
+        boundary_coords = tuple(
+            c.detach().requires_grad_(True)
+            for c in lhs_sample_generator_sphere_boundary(n_points, dim)
+        )
+
     spatial_coords = tuple(all_samples[:-1])
     t = all_samples[-1]
 
@@ -169,7 +177,8 @@ def training_loop(n_epochs: int, n_neurons: int,
                                  value_t0=value_t0)
         else:
             loss = loss_function_sphere(
-                *spatial_coords, n_points=n_points,
+                *spatial_coords, boundary_coords=boundary_coords,
+                n_points=n_points,
                 t=t, dim=dim, model=model, value_t0=value_t0)
 
         # collect loss for loss evolution
@@ -334,10 +343,12 @@ def generate_plot(n_epochs: int, n_neurons: int,
     benchmarking_model = None
 
     # collect the two solutions
-    model, loss_list = training_loop(
-        n_epochs, n_neurons, n_points, dim, mode, value_x0,
-        value_x1, value_y0, value_y1,
-        value_z0, value_z1, value_t0)
+    if mode != 'sphere':
+        model, loss_list = training_loop(
+            n_epochs, n_neurons, n_points, dim, mode, value_x0,
+            value_x1, value_y0, value_y1,
+            value_z0, value_z1, value_t0)
+
     if mode == 'sphere':
         t_l_d = delayed(training_loop)(
             n_epochs, n_neurons, n_points, dim, mode, value_x0,
@@ -527,27 +538,31 @@ def plot_2_or_3d(mode: str, dim: int, x_test: torch.Tensor,
         )
         voxels = r_squared_test <= 1.0
 
-    norm_pred = plt.Normalize(u_pred.min(), u_pred.max())
-    colors = cm.viridis(norm_pred(u_pred))
-    colors[..., 3] = 1.0
-
-    fig = plt.figure(figsize=(16, 5))
-
-    # voxel plot of the prediction
-    ax1 = fig.add_subplot(1, 3, 1, projection='3d')
-
-    ax1.voxels(X, Y, Z, voxels, facecolors=colors,
-               edgecolor='k', linewidth=0.2)
-    ax1.set_title("Prediction (PINN)")
-
     if mode != 'sphere':
+
         u_all = u_exact_tensor.numpy().reshape((20,) * (dim + 1))
         u_exact = u_all[..., 9] if dim == 3 else u_all  # (20, 20, 20)
 
-        norm_exact = plt.Normalize(u_exact.min(), u_exact.max())
+        vmin = min(u_pred.min(), u_exact.min())
+        vmax = max(u_pred.max(), u_exact.max())
+        if vmax - vmin < 1e-6:
+            vmin, vmax = vmin - 0.05, vmax + 0.05
+        norm = plt.Normalize(vmin, vmax)
+
+        colors = cm.viridis(norm(u_pred))
+        colors[..., 3] = 1.0
+
+        fig = plt.figure(figsize=(16, 5))
+
+        # voxel plot of the prediction
+        ax1 = fig.add_subplot(1, 3, 1, projection='3d')
+
+        ax1.voxels(X, Y, Z, voxels, facecolors=colors,
+                   edgecolor='k', linewidth=0.2)
+        ax1.set_title("Prediction (PINN)")
 
         # set the color scale
-        colors_exact = cm.viridis(norm_exact(u_exact))
+        colors_exact = cm.viridis(norm(u_exact))
         colors_exact[..., 3] = 1.0
 
         # voxel plot of the fipy solution
@@ -555,7 +570,24 @@ def plot_2_or_3d(mode: str, dim: int, x_test: torch.Tensor,
         ax_exact.voxels(X, Y, Z, voxels, facecolors=colors_exact,
                         edgecolor='k', linewidth=0.2)
         ax_exact.set_title("Exact (FiPy)")
+
+        mappable = cm.ScalarMappable(norm=norm, cmap='viridis')
+        fig.colorbar(mappable, ax=[ax1, ax_exact], shrink=0.7)
+
     else:
+        norm_pred = plt.Normalize(u_pred.min(), u_pred.max())
+        colors = cm.viridis(norm_pred(u_pred))
+        colors[..., 3] = 1.0
+
+        fig = plt.figure(figsize=(16, 5), constrained_layout=True)
+
+        # voxel plot of the prediction
+        ax1 = fig.add_subplot(1, 3, 1, projection='3d')
+
+        ax1.voxels(X, Y, Z, voxels, facecolors=colors,
+                   edgecolor='k', linewidth=0.2)
+        ax1.set_title("Prediction (PINN)")
+
         # plot comparing u(r,t)
         ax_r = fig.add_subplot(1, 3, 2)
 
@@ -595,8 +627,6 @@ def plot_2_or_3d(mode: str, dim: int, x_test: torch.Tensor,
     ax2.set_xlabel('epoch')
     ax2.set_ylabel('loss')
     ax2.grid(True)
-
-    plt.tight_layout()
 
     if mode == "sphere":
         l2_loss_text = l2_loss_sphere(n_points, model, benchmarking_model, dim)

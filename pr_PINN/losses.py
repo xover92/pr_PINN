@@ -1,7 +1,6 @@
 import torch
 import torch.nn as nn
 from .helpers import (
-    lhs_sample_generator_sphere_boundary,
     lhs_sample_generator_sphere_inside,
     exact_solution_1D,
 )
@@ -390,7 +389,8 @@ def neumann_condition_sphere(*coordinates: torch.Tensor,
     return loss
 
 
-def loss_function_sphere(*coordinates: torch.Tensor, t: torch.Tensor,
+def loss_function_sphere(*coordinates: torch.Tensor,
+                         boundary_coords: tuple[torch.Tensor], t: torch.Tensor,
                          n_points: int, dim: int,
                          value_t0: float, model: nn.Module) -> torch.Tensor:
     """
@@ -401,6 +401,8 @@ def loss_function_sphere(*coordinates: torch.Tensor, t: torch.Tensor,
     ----------
         *coordinates: torch.Tensor
             The spatial coordinates.
+        boundary_coords: tuple[torch.Tensor]
+            The spatial coordinates of the boundary points.
         t: torch.Tensor
             The temporal coordinates.
         n_points: int
@@ -429,7 +431,6 @@ def loss_function_sphere(*coordinates: torch.Tensor, t: torch.Tensor,
         raise ValueError("dim must be either 2 or 3")
 
     # boundary loss
-    boundary_coords = lhs_sample_generator_sphere_boundary(n_points, dim)
     loss_bc = neumann_condition_sphere(*boundary_coords, t=t, model=model)
 
     # physics loss, only inside the sphere
