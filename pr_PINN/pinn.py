@@ -141,7 +141,6 @@ def training_loop(n_epochs: int, n_neurons: int,
             mode != "neumann" and mode != "exact"):
         raise ValueError("Invalid mode")
 
-    torch.manual_seed(42)
     model = PINN(n_neurons, dim)
     optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
 
