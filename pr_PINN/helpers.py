@@ -305,18 +305,16 @@ def solve_with_fipy(dim: int, mode: str,
     dt = 0.95 / steps
     # first step
     eq.solve(var=phi, dt=t)
-    history.append((np.array(phi.value).reshape(shape, order='F'), t))
+    history.append(np.array(phi.value).reshape(shape, order='F'))
 
     for step in range(steps):
         # time.setValue(t)
         eq.solve(var=phi,
                  dt=dt)
         t += dt
-        history.append((np.array(phi.value).reshape(shape, order='F'), t))
+        history.append(np.array(phi.value).reshape(shape, order='F'))
 
-    fipy_matrices = [item[0] if isinstance(
-        item, (tuple, list)) else item for item in history]
-    u_fipy = np.stack(fipy_matrices, axis=-1)
+    u_fipy = np.stack(history, axis=-1)
     u_fipy_tensor = torch.Tensor(u_fipy).reshape(-1, 1)
 
     return u_fipy_tensor

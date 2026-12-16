@@ -2,9 +2,7 @@ from dask import delayed, compute
 import torch
 import torch.nn as nn
 from matplotlib.figure import Figure
-import matplotlib.pyplot as plt
 import numpy as np
-import matplotlib.cm as cm
 from .helpers import (
     lhs_sample_generator,
     lhs_sample_generator_sphere_inside,
@@ -19,6 +17,10 @@ from .losses import (
     loss_function_sphere_benchmark,
     l2_loss_sphere
 )
+
+import plotly.graph_objects as go
+import plotly.colors as pc
+from plotly.subplots import make_subplots
 
 
 class PINN(nn.Module):
@@ -151,9 +153,9 @@ def training_loop(n_epochs: int, n_neurons: int,
 
     # sample point generation
     if mode != 'sphere':
-        all_samples = list(lhs_sample_generator(n_points, dim))
+        all_samples = lhs_sample_generator(n_points, dim)
     else:
-        all_samples = list(lhs_sample_generator_sphere_inside(n_points, dim))
+        all_samples = lhs_sample_generator_sphere_inside(n_points, dim)
 
         # generate the boundary points and make them usable
         boundary_coords = lhs_sample_generator_sphere_boundary(n_points, dim)
@@ -162,7 +164,7 @@ def training_loop(n_epochs: int, n_neurons: int,
             for c in lhs_sample_generator_sphere_boundary(n_points, dim)
         )
 
-    spatial_coords = tuple(all_samples[:-1])
+    spatial_coords = all_samples[:-1]
     t = all_samples[-1]
 
     loss_list = []
@@ -191,8 +193,6 @@ def training_loop(n_epochs: int, n_neurons: int,
         optimizer.step()
 
     return model, loss_list
-
-# pinn.py
 
 
 def training_loop_benchmarking(n_epochs: int, n_neurons: int,
@@ -348,8 +348,12 @@ def generate_plot(n_epochs: int, n_neurons: int,
             n_epochs, n_neurons, n_points, dim, mode, value_x0,
             value_x1, value_y0, value_y1,
             value_z0, value_z1, value_t0)
+        if mode != 'exact':
+            u_exact_tensor = solve_with_fipy(dim, mode, value_x0,
+                                             value_x1, value_y0, value_y1,
+                                             value_z0, value_z1, value_t0)
 
-    if mode == 'sphere':
+    else:
         t_l_d = delayed(training_loop)(
             n_epochs, n_neurons, n_points, dim, mode, value_x0,
             value_x1, value_y0, value_y1,
@@ -358,10 +362,6 @@ def generate_plot(n_epochs: int, n_neurons: int,
             n_epochs, n_neurons, n_points, dim, value_t0)
         (model, loss_list), benchmarking_model = compute(
             t_l_d, t_l_bench_d)
-    elif mode != "exact":
-        u_exact_tensor = solve_with_fipy(dim, mode, value_x0,
-                                         value_x1, value_y0, value_y1,
-                                         value_z0, value_z1, value_t0)
 
     # set the boundaries
     low, high = (-0.95, 0.95) if mode == 'sphere' else (0.025, 0.975)
@@ -480,153 +480,158 @@ def plot_2_or_3d(mode: str, dim: int, x_test: torch.Tensor,
         l2_loss:str
             Returns a string indicationg the l2_loss.
     """
-    x_test = x_test.numpy().reshape(20, 20, 20)
-    y_test = y_test.numpy().reshape(20, 20, 20)
-    z_test = z_test.numpy().reshape(
-        20, 20, 20) if dim == 3 else t_test.numpy().reshape(
-        20, 20, 20)
-    t_test = t_test.numpy().reshape(20, 20, 20) if dim == 2 else t_test
+    u_pred = u_pred_tensor.numpy().flatten(
+    ) if dim == 2 else u_pred_tensor.numpy().flatten()[9::20]
 
-    u_pred = (u_pred_tensor.numpy().reshape(
-        20, 20, 20)
-        if dim == 2
-        else
-        u_pred_tensor.numpy().reshape(20, 20, 20, 20)[..., 9])
+    u_exact = None
+    if u_exact_tensor is not None:
+        u_exact = (
+            u_exact_tensor.numpy().flatten(
+            ) if dim == 2 else u_exact_tensor.numpy().flatten()[9::20])
 
-    if mode == "sphere":
+    x = x_test.numpy().flatten()
+    y = y_test.numpy().flatten()
+    z = (z_test.numpy().flatten() if dim ==
+         3 else t_test.numpy().flatten())
+
+    vmin = min(
+        u_pred.min(),
+        u_exact.min()) if u_exact is not None else min(
+        u_pred.min(),
+        u_pred.max())
+    vmax = max(
+        u_pred.max(),
+        u_exact.max()) if u_exact is not None else max(
+        u_pred.min(),
+        u_pred.max())
+    if vmax - vmin < 1e-6:
+        vmin, vmax = vmin - 0.05, vmax + 0.05
+
+    fig = make_subplots(
+        rows=2, cols=2,
+        specs=[[{'type': 'scene'},
+                {'type': 'xy'} if mode == 'sphere' else {'type': 'scene'}],
+               [{'type': 'xy'}, {'type': 'xy'}]],
+        subplot_titles=('Prediction (PINN)',
+                        'Cartesian/Radial' if mode == 'sphere' else 'FiPy',
+                        'Loss'))
+    fig.update_layout(autosize=True, height=1000)
+
+    if mode != 'sphere':
+        fig.add_trace(go.Volume(
+            x=x,
+            y=y,
+            z=z,
+            value=u_pred,
+            isomin=vmin,
+            isomax=vmax,
+            opacity=0.1,  # needs to be small to see through all surfaces
+            surface_count=21,  # large number for good volume rendering
+            coloraxis='coloraxis',
+        ), row=1, col=1)
+
+        fig.add_trace(go.Volume(
+            x=x,
+            y=y,
+            z=z,
+            value=u_exact,
+            isomin=vmin,
+            isomax=vmax,
+            opacity=0.1,  # needs to be small to see through all surfaces
+            surface_count=21,  # large number for good volume rendering
+            coloraxis='coloraxis',
+        ), row=1, col=2)
+    else:
+        r2 = x**2 + y**2 + (z**2 if dim == 3 else 0.0)
+        inside = r2 <= 1.0
+        vmin, vmax = u_pred[inside].min(), u_pred[inside].max()
+        u_masked = np.where(inside, u_pred, vmin - (vmax - vmin))
+
+        fig.add_trace(go.Volume(
+            x=x,
+            y=y,
+            z=z,
+            value=u_masked,
+            isomin=vmin,
+            isomax=vmax,
+            opacity=0.1,  # needs to be small to see through all surfaces
+            surface_count=21,  # large number for good volume rendering
+            coloraxis='coloraxis',
+        ), row=1, col=1)
+
         r_bench = torch.linspace(0, 1, 20).view(-1, 1)
-
-    losses = [item[0] for item in loss_list]
-    epochs = [item[1] for item in loss_list]
-
-    # create the points for the voxel plot
-    # to rescale the axes
-    n = 20
-
-    bd_corr = 0.05 if mode == "sphere" else 0.025
-
-    # edges coordinates for voxel plot
-    x_edges = np.linspace(
-        x_test.min() - bd_corr,
-        x_test.max() + bd_corr,
-        n + 1)
-    y_edges = np.linspace(
-        y_test.min() - bd_corr,
-        y_test.max() + bd_corr,
-        n + 1)
-    z_edges = (
-        np.linspace(z_test.min() - bd_corr, z_test.max() + bd_corr, n + 1)
-        if dim == 3
-        else np.linspace(t_test.min() - 0.025, t_test.max() + 0.025, n + 1)
-    )
-
-    X, Y, Z = np.meshgrid(x_edges, y_edges, z_edges, indexing='ij')
-
-    grid_shape = x_test.shape
-
-    # if we have a sphere we want to look at it
-    # so the condition for voxels is different
-    if mode != 'sphere':
-        voxels = np.ones(grid_shape, dtype=bool)
-        z_hole = z_test if dim == 3 else t_test
-        hole = (x_test > 0.6) & (y_test < 0.4) & (z_hole > 0.6)
-        voxels[hole] = False
-    else:
-        r_squared_test = (
-            x_test**2 + y_test**2 +
-            (z_test**2 if dim == 3 else 0.0)
-        )
-        voxels = r_squared_test <= 1.0
-
-    if mode != 'sphere':
-
-        u_all = u_exact_tensor.numpy().reshape((20,) * (dim + 1))
-        u_exact = u_all[..., 9] if dim == 3 else u_all  # (20, 20, 20)
-
-        vmin = min(u_pred.min(), u_exact.min())
-        vmax = max(u_pred.max(), u_exact.max())
-        if vmax - vmin < 1e-6:
-            vmin, vmax = vmin - 0.05, vmax + 0.05
-        norm = plt.Normalize(vmin, vmax)
-
-        colors = cm.viridis(norm(u_pred))
-        colors[..., 3] = 1.0
-
-        fig = plt.figure(figsize=(16, 5))
-
-        # voxel plot of the prediction
-        ax1 = fig.add_subplot(1, 3, 1, projection='3d')
-
-        ax1.voxels(X, Y, Z, voxels, facecolors=colors,
-                   edgecolor='k', linewidth=0.2)
-        ax1.set_title("Prediction (PINN)")
-
-        # set the color scale
-        colors_exact = cm.viridis(norm(u_exact))
-        colors_exact[..., 3] = 1.0
-
-        # voxel plot of the fipy solution
-        ax_exact = fig.add_subplot(1, 3, 2, projection='3d')
-        ax_exact.voxels(X, Y, Z, voxels, facecolors=colors_exact,
-                        edgecolor='k', linewidth=0.2)
-        ax_exact.set_title("Exact (FiPy)")
-
-        mappable = cm.ScalarMappable(norm=norm, cmap='viridis')
-        fig.colorbar(mappable, ax=[ax1, ax_exact], shrink=0.7)
-
-    else:
-        norm_pred = plt.Normalize(u_pred.min(), u_pred.max())
-        colors = cm.viridis(norm_pred(u_pred))
-        colors[..., 3] = 1.0
-
-        fig = plt.figure(figsize=(16, 5), constrained_layout=True)
-
-        # voxel plot of the prediction
-        ax1 = fig.add_subplot(1, 3, 1, projection='3d')
-
-        ax1.voxels(X, Y, Z, voxels, facecolors=colors,
-                   edgecolor='k', linewidth=0.2)
-        ax1.set_title("Prediction (PINN)")
-
-        # plot comparing u(r,t)
-        ax_r = fig.add_subplot(1, 3, 2)
-
         t_values = (0.0, 0.25, 0.5, 0.75, 1.0)
-        colors = cm.viridis(np.linspace(0, 1, len(t_values)))
+        colors = pc.qualitative.Plotly
 
-        for t_val, color in zip(t_values, colors):
+        for i, t_val in enumerate(t_values):
             with torch.no_grad():
                 t_fixed = torch.full_like(r_bench, t_val)
                 u_radial = benchmarking_model(
                     r_bench, t=t_fixed).numpy().flatten()
                 if dim == 2:
-                    # (x, 0) for simplicity
-                    u_cart_ray = model(r_bench, torch.zeros_like(
-                        r_bench), t=t_fixed).numpy().flatten()
+                    u_cart = model(r_bench, torch.zeros_like(r_bench),
+                                   t=t_fixed).numpy().flatten()
                 else:
-                    # (x, 0, 0) for simplicity
-                    u_cart_ray = model(r_bench, torch.zeros_like(r_bench),
-                                       torch.zeros_like(r_bench),
-                                       t=t_fixed).numpy().flatten()
+                    u_cart = model(r_bench, torch.zeros_like(r_bench),
+                                   torch.zeros_like(r_bench),
+                                   t=t_fixed).numpy().flatten()
 
-            ax_r.plot(r_bench.numpy().flatten(), u_cart_ray,
-                      color=color, label=f'Cartesian t={t_val}')
-            ax_r.plot(r_bench.numpy().flatten(),
-                      u_radial, '--', color=color,
-                      label=f'Radial t={t_val}')
+            c = colors[i % len(colors)]
 
-        ax_r.set_xlabel('r')
-        ax_r.set_ylabel('u(r, t)')
-        ax_r.legend()
-        ax_r.grid(True)
+            fig.add_trace(go.Scatter(
+                x=r_bench.numpy().flatten(), y=u_radial, mode='lines',
+                line=dict(color=c),
+                name=f'radial, t={t_val}',
+                legendgroup=f't{t_val}',
+                legend='legend2'), row=1, col=2)
 
-    # plot of the loss
-    ax2 = fig.add_subplot(1, 3, 3)
-    ax2.plot(epochs, losses, label="loss")
-    ax2.set_yscale('log')
-    ax2.set_xlabel('epoch')
-    ax2.set_ylabel('loss')
-    ax2.grid(True)
+            fig.add_trace(go.Scatter(
+                x=r_bench.numpy().flatten(), y=u_cart, mode='markers',
+                marker=dict(color=c, symbol='x', size=7),
+                name=f'cartesian, t={t_val}',
+                legendgroup=f't{t_val}',
+                legend='legend2'), row=1, col=2)
+
+        fig.update_xaxes(title_text='r', row=1, col=2)
+        fig.update_yaxes(title_text='u', row=1, col=2)
+
+        fig.update_layout(
+            height=1000,
+            legend2=dict(
+                x=1.0, y=1.0,
+                xanchor='left', yanchor='top',
+                orientation='v',
+                bgcolor='rgba(255,255,255,0.6)',
+            ),
+        )
+
+    losses = [item[0] for item in loss_list]
+    epochs = [item[1] for item in loss_list]
+
+    fig.add_trace(
+        go.Scatter(
+            x=epochs,
+            y=losses,
+            mode='lines',
+            name='loss',
+            showlegend=False),
+        row=2,
+        col=1)
+
+    fig.update_yaxes(type='log', title_text='loss', row=2, col=1)
+    fig.update_xaxes(title_text='epoch', row=2, col=1)
+
+    fig.update_layout(
+        coloraxis=dict(
+            cmin=vmin, cmax=vmax, colorscale='Viridis',
+            colorbar=dict(
+                orientation='v', thickness=15,
+                len=0.44, lenmode='fraction',
+                x=-0.2, xanchor='left',
+                y=1.0, yanchor='top',
+            ),
+        ),
+    )
 
     if mode == "sphere":
         l2_loss_text = l2_loss_sphere(n_points, model, benchmarking_model, dim)
@@ -672,35 +677,60 @@ def plot_1d(mode: str, loss_list: list, x_test: np.ndarray,
     losses = [item[0] for item in loss_list]
     epochs = [item[1] for item in loss_list]
 
-    u_pred = u_pred_tensor.numpy()
+    low, high = (-0.95, 0.95)
+    spatial_axis = np.linspace(low, high, 20)
+    t_test = np.linspace(0.025, 0.975, 20)
 
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(16, 5))
+    u_pred = u_pred_tensor.numpy().reshape(20, 20)
+    u_exact = u_exact_tensor.numpy(). reshape(20, 20)
 
-    x_test = x_test.numpy().reshape(20, 20)
-    t_test = t_test.numpy().reshape(20, 20)
-    u_pred = u_pred.reshape(20, 20)
+    vmin = min(
+        u_pred.min(),
+        u_exact.min())
+    vmax = max(
+        u_pred.max(),
+        u_exact.max())
+    if vmax - vmin < 1e-6:
+        vmin, vmax = vmin - 0.05, vmax + 0.05
 
-    u_exact = u_exact_tensor.numpy()
-    u_exact = u_exact.reshape(20, 20)
+    prediction = 'exact' if mode == 'exact' else 'fipy'
 
-    # contour plots
-    c1 = ax1.contourf(x_test, t_test, u_pred, levels=250, cmap='jet')
-    ax1.set_title('Prediction (PINN)')
-    fig.colorbar(c1, ax=ax1)
+    fig = make_subplots(rows=2, cols=2,
+                        subplot_titles=('Prediction (PINN)',
+                                        prediction,
+                                        'loss'))
+    fig.update_layout(autosize=True, height=1000)
 
-    c2 = ax2.contourf(x_test, t_test, u_exact, levels=250, cmap='jet')
-    ax2.set_title('exact' if mode == "exact" else 'fipy')
+    n_levels = 20
+    contours = dict(start=vmin, end=vmax, size=(vmax - vmin) / n_levels)
 
-    fig.colorbar(c2, ax=ax2)
+    fig.add_trace(go.Contour(x=spatial_axis, y=t_test, z=u_pred,
+                             coloraxis='coloraxis', contours=contours), 1, 1)
+    fig.add_trace(go.Contour(x=spatial_axis, y=t_test, z=u_exact,
+                             coloraxis='coloraxis', contours=contours), 1, 2)
 
-    # loss plot
-    ax3.plot(epochs, losses, label="loss")
-    ax3.set_yscale('log')
-    ax3.set_xlabel('epoch')
-    ax3.set_ylabel('loss')
-    ax3.grid(True)
+    fig.update_layout(
+        coloraxis=dict(cmin=vmin, cmax=vmax, colorscale='Viridis',
+                       colorbar=dict(len=0.44, y=0.78, thickness=15)),
+    )
+    fig.update_xaxes(title_text='x', row=1, col=1)
+    fig.update_xaxes(title_text='x', row=1, col=2)
+    fig.update_yaxes(title_text='t', row=1, col=1)
+    fig.update_yaxes(title_text='t', row=1, col=2)
 
-    plt.tight_layout()
+    fig.add_trace(
+        go.Scatter(
+            x=epochs,
+            y=losses,
+            mode='lines',
+            name='loss',
+            showlegend=False),
+        row=2,
+        col=1)
+
+    fig.update_yaxes(type='log', title_text='loss', row=2, col=1)
+    fig.update_xaxes(title_text='epoch', row=2, col=1)
+
     l2_loss = nn.functional.mse_loss(u_exact_tensor, u_pred_tensor)
     l2_loss_text = f'L2 loss={l2_loss}'
     return fig, l2_loss_text

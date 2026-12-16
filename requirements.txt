@@ -2,7 +2,7 @@ numpy
 torch
 pytest
 gradio
-matplotlib
+plotly
 sphinx
 IPython
 sphinx_rtd_theme
