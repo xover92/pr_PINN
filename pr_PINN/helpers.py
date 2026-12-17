@@ -85,8 +85,8 @@ def lhs_sample_generator_sphere_boundary(
         case 2:
             theta = lhs_samples_tuple[0] * 2 * math.pi
 
-            x = torch.cos(theta)
-            y = torch.sin(theta)
+            x = (torch.cos(theta)).detach().requires_grad_(True)
+            y = (torch.sin(theta)).detach().requires_grad_(True)
             return x, y
 
         case 3:
@@ -94,9 +94,11 @@ def lhs_sample_generator_sphere_boundary(
             # not by rescaling for spatial uniformity
             colatitude = torch.acos(1 - 2 * lhs_samples_tuple[1])
 
-            x = torch.sin(colatitude) * torch.cos(longitude)
-            y = torch.sin(colatitude) * torch.sin(longitude)
-            z = torch.cos(colatitude)
+            x = (torch.sin(colatitude) * torch.cos(longitude)
+                 ).detach().requires_grad_(True)
+            y = (torch.sin(colatitude) * torch.sin(longitude)
+                 ).detach().requires_grad_(True)
+            z = (torch.cos(colatitude)).detach().requires_grad_(True)
             return x, y, z
 
 

@@ -159,10 +159,6 @@ def training_loop(n_epochs: int, n_neurons: int,
 
         # generate the boundary points and make them usable
         boundary_coords = lhs_sample_generator_sphere_boundary(n_points, dim)
-        boundary_coords = tuple(
-            c.detach().requires_grad_(True)
-            for c in lhs_sample_generator_sphere_boundary(n_points, dim)
-        )
 
     spatial_coords = all_samples[:-1]
     t = all_samples[-1]
